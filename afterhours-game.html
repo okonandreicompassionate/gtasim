@@ -154,6 +154,7 @@ body.touch.drive.heli #flightSlideR{bottom:calc(env(safe-area-inset-bottom,0px) 
 <div class="b gl" id="flightSlideL" aria-label="Slide left">SLIDE ◀</div><div class="b gl" id="flightSlideR" aria-label="Slide right">SLIDE ▶</div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
 const T=THREE,V3=T.Vector3,$=id=>document.getElementById(id),pointLights=[];
 T.PointLight=class extends T.PointLight{constructor(...args){super(...args);this.userData.baseLightVisible=this.visible;pointLights.push(this);}};
@@ -163,10 +164,12 @@ async function adminUsersRequest(payload){
   const{data,error}=await db.auth.getSession();
   if(error)throw error;
   if(!data.session)throw new Error('Sign in before using account administration.');
-  const response=await fetch(SUPABASE_URL+'/functions/v1/admin-users',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+data.session.access_token},body:JSON.stringify(payload)});
+  let response;
+  try{response=await fetch(SUPABASE_URL+'/functions/v1/admin-users',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+data.session.access_token},body:JSON.stringify(payload)});}
+  catch(error){console.error('Game access service request failed:',error);throw new Error('Could not reach Supabase. Check your internet connection and that the Supabase project is active.');}
   let result;
   try{result=await response.json();}catch(error){throw new Error('Account service returned an invalid response.');}
-  if(!response.ok)throw new Error(result.error||'Account service request failed.');
+  if(!response.ok)throw new Error(result.error||(response.status===404?'Game account service is not deployed. Deploy the admin-users Supabase Function.':'Account service request failed ('+response.status+').'));
   return result;
 }
 const mobile=('ontouchstart' in window)||(navigator.maxTouchPoints>0)||matchMedia('(pointer:coarse)').matches;
@@ -554,7 +557,26 @@ const SPECS={
  stealthheli:{name:'Stealth Helicopter',w:4.2,len:10.8,wr:.2,ws:4.3,top:70,acc:10,aircraft:true,heliModel:'stealth'},
  fighterheli:{name:'Fighter Attack Helicopter',w:4.4,len:11.2,wr:.2,ws:4.6,top:86,acc:13,aircraft:true,heliModel:'fighter',fighter:true},
  tank:{name:'Armored Tank',w:3.8,len:7.2,wr:.42,ws:2.3,top:24,acc:4.5,mu:1.7,m:12000,tank:true},
- apc:{name:'Armored Personnel Carrier',w:3.4,len:6.6,wr:.4,ws:2.1,top:30,acc:5,mu:1.5,m:8500,tank:true,apc:true}};
+ apc:{name:'Armored Personnel Carrier',w:3.4,len:6.6,wr:.4,ws:2.1,top:30,acc:5,mu:1.5,m:8500,tank:true,apc:true},
+ objcar:{name:'Ferrari Purosangue',w:2.13,len:4.75,wr:.38,ws:1.43,top:86,acc:12,mu:1.2,m:2170,color:0xd10a0a,zt:'3.3 s',extra:'6.5L V12 · AWD'}};
+let objCarAsset=null;
+function addObjCarMesh(ch){const model=objCarAsset.clone(true);model.scale.setScalar(2.5);model.position.y=.78;ch.add(model);}
+function buildObjCar(sp){const g=new T.Group(),ch=new T.Group();g.add(ch);
+  if(objCarAsset)addObjCarMesh(ch);
+  else{const body=std({color:sp.color,roughness:.42,metalness:.35});box(ch,sp.w,.65,sp.len,body,0,.72,0);box(ch,sp.w*.8,.5,sp.len*.42,M.glass,0,1.25,-.05);}
+  scene.add(g);return{g,ch,tails:[],wh:[],sp};}
+if(typeof T.GLTFLoader==='function')new T.GLTFLoader().load('./custom-car.glb',asset=>{
+  const finishes={'Rosso Corsa':new T.MeshPhysicalMaterial({color:SPECS.objcar.color,roughness:.19,metalness:.24,clearcoat:1,clearcoatRoughness:.08,envMap:envC,envMapIntensity:.72}),
+    'Smoked glass':new T.MeshPhysicalMaterial({color:0x101820,roughness:.1,metalness:.35,clearcoat:.65,clearcoatRoughness:.1,envMap:envC,envMapIntensity:.7}),
+    'Performance tire':M.tire,'Forged alloy':std({color:0x777d84,roughness:.3,metalness:.78,envMap:envC,envMapIntensity:.7}),
+    'LED headlight':std({color:0x999ba0,roughness:.28}),
+    'LED tail lamp':std({color:0x8c1017,emissive:0xc41020,emissiveIntensity:.7,roughness:.22}),'Front grille':M.black};
+  asset.scene.traverse(node=>{if(!node.isMesh)return;node.castShadow=true;node.receiveShadow=true;
+    node.material=finishes[node.material.name]||node.material;});
+  objCarAsset=asset.scene;
+  for(const V of vehicles)if(V.type==='objcar'){V.ch.clear();addObjCarMesh(V.ch);}
+},undefined,error=>console.error('Ferrari Purosangue model failed to load:',error));
+else console.error('Ferrari Purosangue model failed to load: GLTFLoader is unavailable.');
 for(const k of['mustang','ferrari','lambo','koenig','roadster','vortex'])SPECS[k].hd=true;
 function mustang(){const v=buildCar(SPECS.mustang),ch=v.ch;
   box(ch,1.95,.1,.5,M.black,0,.8,2.36);box(ch,.22,.1,.03,M.white,0,1.12,2.42);box(ch,1.5,.3,.6,M.black,0,1.4,.5);
@@ -762,7 +784,7 @@ function buildMotorcycle(type){
   scene.add(g);return{g,ch,tails,wh,sp,motorcycle:true};
 }
 function buildVehicleModel(type){
-  return SPECS[type]?.aircraft?buildHelicopter(type):SPECS[type]?.motorcycle?buildMotorcycle(type):type==='tank'||type==='apc'?buildTank(type):type==='mustang'?mustang():type==='vortex'?vortex():type==='cybertruck'?buildCybertruck(SPECS[type]):buildCar(SPECS[type]);
+  return type==='objcar'?buildObjCar(SPECS[type]):SPECS[type]?.aircraft?buildHelicopter(type):SPECS[type]?.motorcycle?buildMotorcycle(type):type==='tank'||type==='apc'?buildTank(type):type==='mustang'?mustang():type==='vortex'?vortex():type==='cybertruck'?buildCybertruck(SPECS[type]):buildCar(SPECS[type]);
 }
 // ---------- vehicles
 const vehicles=[];let shake=0,cash=500000000;const GRIP=1.4;
@@ -1110,7 +1132,7 @@ function tagSprite(a,b){const c=document.createElement('canvas');c.width=256;c.h
   g.fillStyle='#fff';g.font='bold 26px system-ui';g.textAlign='center';g.fillText(a,128,36);g.fillStyle='#ffd24a';g.font='bold 24px system-ui';g.fillText(b,128,74);
   const s=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(c),depthTest:false}));s.scale.set(4.4,1.65,1);s.renderOrder=5;scene.add(s);return s;}
 const fmtN=n=>n>=1e9?'₦'+(n/1e9).toFixed(1)+'B':'₦'+(n/1e6).toFixed(0)+'M';
-const CAR_STOCK=[['ferrari',480e6],['lambo',520e6],['koenig',3.5e9],['roadster',300e6],['suv',85e6],['vortex',420e6],['urus',245e6],['cybertruck',320e6],['sportbike',38e6],['dirtbike',18e6]];
+const CAR_STOCK=[['ferrari',480e6],['lambo',520e6],['koenig',3.5e9],['roadster',300e6],['suv',85e6],['vortex',420e6],['urus',245e6],['cybertruck',320e6],['sportbike',38e6],['dirtbike',18e6],['objcar',620e6]];
 for(const[t,pr]of CAR_STOCK){const slot=CAR_STOCK.findIndex(v=>v[0]===t),x=-10+(slot%3)*10,z=20+Math.floor(slot/3)*8,h=Math.PI;
   const V=addVeh(t,x,z,h,'parked');V.keep=true;V.price=pr;V.home={x,z,h};V.tag=tagSprite(V.sp.name,fmtN(pr));V.tag.position.set(x,t==='suv'?3.4:t==='cybertruck'?3.6:t==='sportbike'||t==='dirtbike'?2.4:2.6,z);}
 const AIT=mobile?18:50;for(let n=0;n<AIT;n++)spawnAI();
@@ -1462,7 +1484,7 @@ async function loadCloud(user){
   cloudUser=user;cloudReady=false;
   let gameAccess;
   try{gameAccess=await adminUsersRequest({action:'check'});}
-  catch(error){cloudUser=null;console.error('Game access check failed:',error);$('authState').textContent=error.message+' Run the access-list setup, then try again.';return;}
+  catch(error){cloudUser=null;console.error('Game access check failed:',error);$('authState').textContent=error.message+' If this continues, confirm the game access-list setup and deploy the admin-users Supabase Function.';return;}
   if(!gameAccess.allowed){cloudUser=null;$('authState').textContent='This email is not on the game access list. Ask the game admin.';await db.auth.signOut();return;}
   $('adminUserTools').style.display=gameAccess.admin?'block':'none';
   if(gameAccess.admin)loadAdminUsers().catch(error=>{console.error('Admin user list failed:',error);$('adminUsersStatus').textContent=error.message;});
@@ -1510,31 +1532,35 @@ async function loadCloud(user){
 const USERNAME_AUTH_DOMAIN='users.gtasim.invalid';
 function usernameAuthEmail(value){
   const username=value.trim().toLowerCase();
-  return /^[a-z0-9][a-z0-9_-]{2,23}$/.test(username)?username+'@'+USERNAME_AUTH_DOMAIN:null;
+  return /^[a-z0-9_-]{1,24}$/.test(username)?username+'@'+USERNAME_AUTH_DOMAIN:null;
+}
+function authRequestError(error,fallback){
+  if(error instanceof TypeError&&/fetch|network/i.test(error.message))return 'Could not reach Supabase. Check your internet connection and try again.';
+  return error&&error.message?error.message:fallback;
 }
 async function authAction(){
   const email=$('authEmail').value.trim(),password=$('authPassword').value;
   if(!email||!password){$('authState').textContent='Enter your email and password.';return;}
   $('authState').textContent='Connecting…';
   try{
-    const loginEmail=email.includes('@')?email:usernameAuthEmail(email);
-    if(!loginEmail){$('authState').textContent='Use a username with 3–24 letters, numbers, underscores, or hyphens.';return;}
+    const loginEmail=email.includes('@')?email.toLowerCase():usernameAuthEmail(email);
+    if(!loginEmail){$('authState').textContent='Use a username with 1–24 letters, numbers, underscores, or hyphens.';return;}
     const {data,error}=await db.auth.signInWithPassword({email:loginEmail,password});
     if(error){$('authState').textContent=error.message;return;}
     if(data.user)await loadCloud(data.user);
-  }catch(error){console.error('Sign-in failed:',error);$('authState').textContent='Sign-in failed. Check your connection.';}
+  }catch(error){console.error('Sign-in failed:',error);$('authState').textContent=authRequestError(error,'Sign-in failed. Try again.');}
 }
 async function authCreate(){
   const username=$('authEmail').value.trim(),email=usernameAuthEmail(username),password=$('authPassword').value;
-  if(!email){$('authState').textContent='Choose a username with 3–24 letters, numbers, underscores, or hyphens.';return;}
-  if(password.length<8){$('authState').textContent='Use a password of at least 8 characters.';return;}
+  if(!email){$('authState').textContent='Choose a username with 1–24 letters, numbers, underscores, or hyphens.';return;}
+  if(password.length<6){$('authState').textContent='Use a password of at least 6 characters.';return;}
   $('authState').textContent='Creating account…';
   try{
     const{data,error}=await db.auth.signUp({email,password,options:{data:{username:username.toLowerCase()}}});
     if(error){$('authState').textContent=error.message;return;}
     if(data.user&&data.session)await loadCloud(data.user);
     else $('authState').textContent='Account created, but no sign-in session was returned. Ask the game admin to disable email confirmations in Supabase Auth settings.';
-  }catch(error){console.error('Sign-up failed:',error);$('authState').textContent='Sign-up failed. Check your connection.';}
+  }catch(error){console.error('Sign-up failed:',error);$('authState').textContent=authRequestError(error,'Sign-up failed. Try again.');}
 }
 async function loadAdminUsers(){
   const{users}=await adminUsersRequest({action:'list'}),list=$('adminUsersList');
@@ -1590,12 +1616,12 @@ const kp=pnl('kp');kp.style.cssText='top:62px;left:auto;right:8px;transform:none
 {const R=[['W A S D','Move / drive'],['Shift','Run · drift in car'],['Space','Jump · BRAKE in car'],['E / F','Interact · enter / exit car · shops'],['J / click','Attack · hold for auto-fire'],['Helicopter','W/S move · A/D turn · Space climb · Shift descend'],['Tank','J / FIRE button shoots the cannon'],['R','Reload magazine'],['Q','Switch weapon'],['Z','Scope on/off (A/D aim, W/S zoom)'],['C / V','Camera view'],['H','Hover mode'],['Drag mouse','Look around'],['Touch ATTACK','Tap / hold to fire'],['RELOAD','Tap to reload on touch'],['Y / N','Accept / decline ride-along'],['🏠','Home: GPS, enter, invite friends'],['1-5','Emotes (wave, dance, laugh, salute, flex)'],['Esc','Close menus']];
 kp.innerHTML='<b>Controls</b><table style="width:100%;margin-top:6px;border-collapse:collapse">'+R.map(r=>'<tr><td style="padding:3px 6px 3px 0;white-space:nowrap;color:#ffd24a;font-weight:700">'+r[0]+'</td><td style="padding:3px 0">'+r[1]+'</td></tr>').join('')+'</table><div style="opacity:.7;margin-top:6px">Touch: left stick moves, buttons on the right act.</div>';
 closeButton(kp);mkBtn('⌨️',(innerWidth>=700?212:172)+162,()=>tog(kp));}
-cp.innerHTML='<b>Account &amp; character</b><div id="authState" style="font-size:12px;margin:6px 0">Not signed in · progress is local only</div><input id="authEmail" type="email" autocomplete="email" placeholder="Email"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Password (8+ characters)" style="margin:6px 0"><button class="sbtn" id="authIn">SIGN IN</button><div style="font-size:11px;opacity:.75;margin:6px 0">Accounts are created by the game admin. Ask them to add your email, then sign in here.</div><button class="sbtn" id="authOut" style="display:none">SIGN OUT</button><div id="adminUserTools" style="display:none;margin-top:12px"><hr><b>Admin · Create player</b><input id="adminNewEmail" type="email" autocomplete="off" placeholder="New player email" style="margin-top:8px"><input id="adminNewPassword" type="password" autocomplete="new-password" placeholder="Temporary password (8+ characters)" style="margin:6px 0"><button class="sbtn" id="adminCreate">CREATE ACCOUNT</button><div id="adminUsersStatus" style="font-size:11px;margin:6px 0"></div><div id="adminUsersList"></div></div><hr><b>Your character</b><input id="cnm" maxlength="14" placeholder="Name" style="margin:8px 0"><div id="csw"></div><button class="sbtn" id="cok">DONE</button>';
+cp.innerHTML='<b>Account &amp; character</b><div id="authState" style="font-size:12px;margin:6px 0">Not signed in · progress is local only</div><input id="authEmail" type="email" autocomplete="email" placeholder="Email"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Password (6+ characters)" style="margin:6px 0"><button class="sbtn" id="authIn">SIGN IN</button><div style="font-size:11px;opacity:.75;margin:6px 0">Accounts are created by the game admin. Ask them to add your email, then sign in here.</div><button class="sbtn" id="authOut" style="display:none">SIGN OUT</button><div id="adminUserTools" style="display:none;margin-top:12px"><hr><b>Admin · Create player</b><input id="adminNewEmail" type="email" autocomplete="off" placeholder="New player email" style="margin-top:8px"><input id="adminNewPassword" type="password" autocomplete="new-password" placeholder="Temporary password (6+ characters)" style="margin:6px 0"><button class="sbtn" id="adminCreate">CREATE ACCOUNT</button><div id="adminUsersStatus" style="font-size:11px;margin:6px 0"></div><div id="adminUsersList"></div></div><hr><b>Your character</b><input id="cnm" maxlength="14" placeholder="Name" style="margin:8px 0"><div id="csw"></div><button class="sbtn" id="cok">DONE</button>';
 const authSignIn=$('authIn'),authNote=authSignIn.nextElementSibling,authActions=document.createElement('div'),authSignUp=document.createElement('button'),accountInput=$('authEmail');
 accountInput.type='text';accountInput.autocomplete='username';accountInput.placeholder='Username (or existing account email)';
 authActions.style.cssText='display:flex;gap:6px';
 authSignIn.style.margin='0';authSignUp.type='button';authSignUp.className='sbtn';authSignUp.style.margin='0';authSignUp.textContent='SIGN UP';authSignUp.addEventListener('click',authCreate);
-authSignIn.before(authActions);authActions.append(authSignIn,authSignUp);authNote.textContent='New players use a username and password. Existing email accounts can still sign in.';
+authSignIn.before(authActions);authActions.append(authSignIn,authSignUp);authNote.textContent='New players can sign up with a 1–24 character username and password (6+ characters). Existing email accounts can still sign in.';
 closeButton(cp);closeButton(chp);
 closeButton($('shop'),()=>{if(shopV)closeShop();else hideH();});
  $('authIn').addEventListener('click',authAction);
@@ -3083,7 +3109,7 @@ function renderAutoShop(){
   for(const[type,price]of CAR_STOCK){const sp=SPECS[type],owned=vehicles.some(v=>v.garage&&v.type===type),stock=vehicles.find(v=>v.type===type&&v.price>0)||vehicles.find(v=>v.garage&&v.type===type),card=document.createElement('div');
     card.style.cssText='border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:9px;background:rgba(0,0,0,.28)';
     const title=document.createElement('b');title.textContent=sp.name;card.appendChild(title);
-    const details=document.createElement('div');details.style.cssText='font-size:11px;opacity:.75;margin:4px 0 6px';details.textContent='Top speed '+Math.round(sp.top*3.6)+' km/h · '+money(price);card.appendChild(details);
+    const details=document.createElement('div');details.style.cssText='font-size:11px;opacity:.75;margin:4px 0 6px';details.textContent='Top speed '+Math.round(sp.top*3.6)+' km/h'+(sp.zt?' · 0–100 in '+sp.zt:'')+(sp.extra?' · '+sp.extra:'')+' · '+money(price);card.appendChild(details);
     const test=document.createElement('button');test.className='sbtn';test.style.cssText='padding:8px;margin-top:4px;font-size:12px';test.textContent='TEST DRIVE';test.addEventListener('click',()=>{if(!stock){toast('That vehicle is currently unavailable.');return;}stock.test=true;cityPanel.style.display='none';enterVeh(stock);toast('Test drive · '+sp.name);});card.appendChild(test);
     const buy=document.createElement('button');buy.className='sbtn';buy.style.cssText='padding:8px;margin-top:5px;font-size:12px';buy.textContent=owned?'OWNED':cash<price?'NOT ENOUGH CASH':'BUY & DRIVE';buy.disabled=owned||cash<price||!vehicles.some(v=>v.type===type&&v.price>0);if(buy.disabled)buy.style.opacity='.45';else buy.addEventListener('click',()=>buyStockCar(type,price));card.appendChild(buy);
     grid.appendChild(card);

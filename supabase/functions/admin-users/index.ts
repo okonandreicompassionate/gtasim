@@ -111,8 +111,8 @@ Deno.serve(async (request) => {
   if (body.action !== "create") {
     return respond({ error: "Unknown action." }, 400);
   }
-  if (typeof body.password !== "string" || body.password.length < 8) {
-    return respond({ error: "Use a password with at least 8 characters." }, 400);
+  if (typeof body.password !== "string" || body.password.length < 6) {
+    return respond({ error: "Use a password with at least 6 characters." }, 400);
   }
 
   const { data, error } = await adminClient.auth.admin.createUser({
