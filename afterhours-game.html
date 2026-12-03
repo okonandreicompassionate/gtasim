@@ -1483,8 +1483,8 @@ async function loadCloud(user){
   if(!user||cloudUser&&cloudUser.id===user.id)return;
   cloudUser=user;cloudReady=false;
   let gameAccess;
-  try{gameAccess=await adminUsersRequest({action:'check'});}
-  catch(error){cloudUser=null;console.error('Game access check failed:',error);$('authState').textContent=error.message+' If this continues, confirm the game access-list setup and deploy the admin-users Supabase Function.';return;}
+  try{gameAccess=await checkGameAccess();}
+  catch(error){cloudUser=null;console.error('Game access check failed:',error);$('authState').textContent=error.message;return;}
   if(!gameAccess.allowed){cloudUser=null;$('authState').textContent='This email is not on the game access list. Ask the game admin.';await db.auth.signOut();return;}
   $('adminUserTools').style.display=gameAccess.admin?'block':'none';
   if(gameAccess.admin)loadAdminUsers().catch(error=>{console.error('Admin user list failed:',error);$('adminUsersStatus').textContent=error.message;});
@@ -1576,6 +1576,21 @@ async function authCreate(){
     if(data.user&&data.session)await loadCloud(data.user);
     else $('authState').textContent='Account created, but no sign-in session was returned. Ask the game admin to disable email confirmations in Supabase Auth settings.';
   }catch(error){console.error('Sign-up failed:',error);$('authState').textContent=authRequestError(error,'Sign-up failed. Try again.');}
+}
+async function checkGameAccess(){
+  const{data:allowed,error}=await db.rpc('is_game_access_allowed');
+  if(error){
+    console.error('Database game access check failed:',error);
+    throw new Error('Could not verify game access. Confirm that supabase-schema.sql has been run on this project.');
+  }
+  if(!allowed)return{allowed:false,admin:false};
+  try{
+    const result=await adminUsersRequest({action:'check'});
+    return{allowed:true,admin:result.admin===true};
+  }catch(error){
+    console.warn('Admin account tools are unavailable; player access was verified by the database:',error);
+    return{allowed:true,admin:false};
+  }
 }
 async function loadAdminUsers(){
   const{users}=await adminUsersRequest({action:'list'}),list=$('adminUsersList');
