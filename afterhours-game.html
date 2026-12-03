@@ -158,7 +158,7 @@ body.touch.drive.heli #flightSlideR{bottom:calc(env(safe-area-inset-bottom,0px) 
 <script>
 const T=THREE,V3=T.Vector3,$=id=>document.getElementById(id),pointLights=[];
 T.PointLight=class extends T.PointLight{constructor(...args){super(...args);this.userData.baseLightVisible=this.visible;pointLights.push(this);}};
-const SUPABASE_URL='https://oxemxfpqfdagxpnfdadp.supabase.co',SUPABASE_ANON_KEY='sb_publishable_NM0HOY_18W_79rQdnvJTjg_vjuKPquw';
+const SUPABASE_URL='https://uomfcfeqzivcsbsakpgh.supabase.co',SUPABASE_ANON_KEY='sb_publishable_UDAg0HnXnZRuE6M8Pb9Yqg_9u3k_6GA';
 const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,storage:window.localStorage,storageKey:'ah_auth'}});
 async function adminUsersRequest(payload){
   const{data,error}=await db.auth.getSession();
@@ -1535,8 +1535,9 @@ function usernameAuthEmail(value){
   return /^[a-z0-9_-]{1,24}$/.test(username)?username+'@'+USERNAME_AUTH_DOMAIN:null;
 }
 function authRequestError(error,fallback){
-  if(error instanceof TypeError&&/fetch|network/i.test(error.message))return 'Could not reach Supabase. Check your internet connection and try again.';
-  return error&&error.message?error.message:fallback;
+  const message=error&&typeof error.message==='string'?error.message:'';
+  if(/failed to fetch|fetch failed|network request failed/i.test(message))return 'Could not reach Supabase. Check your connection and confirm the project URL is correct.';
+  return message||fallback;
 }
 async function authAction(){
   const email=$('authEmail').value.trim(),password=$('authPassword').value;

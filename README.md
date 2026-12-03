@@ -9,7 +9,7 @@ The game stays on static hosting and continues to use Supabase Auth for existing
 3. Install and authenticate the [Supabase CLI](https://supabase.com/docs/guides/cli), then link the project:
 
    ```sh
-   supabase link --project-ref oxemxfpqfdagxpnfdadp
+   supabase link --project-ref uomfcfeqzivcsbsakpgh
    ```
 
 4. Configure the comma-separated email address(es) allowed to administer account creation. Use the email address of an existing Supabase account:
