@@ -165,8 +165,10 @@ async function adminUsersRequest(payload){
   if(error)throw error;
   if(!data.session)throw new Error('Sign in before using account administration.');
   let response;
-  try{response=await fetch(SUPABASE_URL+'/functions/v1/admin-users',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+data.session.access_token},body:JSON.stringify(payload)});}
-  catch(error){console.error('Game access service request failed:',error);throw new Error('Could not reach Supabase. Check your internet connection and that the Supabase project is active.');}
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),8000);
+  try{response=await fetch(SUPABASE_URL+'/functions/v1/admin-users',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+data.session.access_token},body:JSON.stringify(payload),signal:controller.signal});}
+  catch(error){console.error('Game access service request failed:',error);throw new Error(error.name==='AbortError'?'Game account service timed out.':'Could not reach the game account service.');}
+  finally{clearTimeout(timeout);}
   let result;
   try{result=await response.json();}catch(error){throw new Error('Account service returned an invalid response.');}
   if(!response.ok)throw new Error(result.error||(response.status===404?'Game account service is not deployed. Deploy the admin-users Supabase Function.':'Account service request failed ('+response.status+').'));
@@ -1486,8 +1488,8 @@ async function loadCloud(user){
   try{gameAccess=await checkGameAccess();}
   catch(error){cloudUser=null;console.error('Game access check failed:',error);$('authState').textContent=error.message;return;}
   if(!gameAccess.allowed){cloudUser=null;$('authState').textContent='This email is not on the game access list. Ask the game admin.';await db.auth.signOut();return;}
-  $('adminUserTools').style.display=gameAccess.admin?'block':'none';
-  if(gameAccess.admin)loadAdminUsers().catch(error=>{console.error('Admin user list failed:',error);$('adminUsersStatus').textContent=error.message;});
+  $('adminUserTools').style.display='none';
+  loadAdminAccess(user);
   const importingLocal=!sv.uid;
   if(sv.uid&&sv.uid!==user.id){
     sv={nm:'',lk:[0xb3001b,0x1a1a1f,0x5a3a22,0x0a0a0a],house:0,cars:[],seen:[],uid:user.id,guns:[],ammo:{},gang:null};career=readCareer(user.id)||newCareer();pl.eq=null;weaponHud();
@@ -1583,13 +1585,16 @@ async function checkGameAccess(){
     console.error('Database game access check failed:',error);
     throw new Error('Could not verify game access. Confirm that supabase-schema.sql has been run on this project.');
   }
-  if(!allowed)return{allowed:false,admin:false};
+  return{allowed:allowed===true,admin:false};
+}
+async function loadAdminAccess(user){
   try{
     const result=await adminUsersRequest({action:'check'});
-    return{allowed:true,admin:result.admin===true};
+    if(!cloudUser||cloudUser.id!==user.id||!result.allowed||!result.admin)return;
+    $('adminUserTools').style.display='block';
+    loadAdminUsers().catch(error=>{console.error('Admin user list failed:',error);$('adminUsersStatus').textContent=error.message;});
   }catch(error){
     console.warn('Admin account tools are unavailable; player access was verified by the database:',error);
-    return{allowed:true,admin:false};
   }
 }
 async function loadAdminUsers(){
