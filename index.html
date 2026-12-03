@@ -1547,13 +1547,20 @@ async function loadCloud(user){
   if(sv.house&&!BLD[sv.unit])sv.unit=(Math.random()*BLD.length)|0;placeMyDoor();
   restoreGarageCars();
   cloudReady=true;persist();if(window.syncDailyLoginStatus)window.syncDailyLoginStatus(user).catch(error=>console.error('Daily login status lookup failed:',error));spawnHome();renderList();connectRoom(user).catch(error=>{console.error('Realtime setup failed:',error);toast('Could not connect to online players.');});
-  $('authState').textContent='Signed in: '+(sv.nm||user.email||'player');
+  $('authState').textContent='Signed in: '+(sv.nm||user.user_metadata&&user.user_metadata.username||user.email||'player');
   $('authOut').style.display='block';toast('Cloud save loaded');
 }
 const USERNAME_AUTH_DOMAIN='users.gtasim.invalid';
-function usernameAuthEmail(value){
-  const username=value.trim().toLowerCase();
-  return /^[a-z0-9_-]{1,24}$/.test(username)?username+'@'+USERNAME_AUTH_DOMAIN:null;
+function normalizeUsername(value){
+  return value.normalize('NFC').trim().toLowerCase();
+}
+async function usernameAuthEmail(value){
+  const username=normalizeUsername(value);
+  if(!username)return null;
+  if(/^[a-z0-9_-]{1,24}$/.test(username))return username+'@'+USERNAME_AUTH_DOMAIN;
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(username));
+  const localPart=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  return localPart+'@'+USERNAME_AUTH_DOMAIN;
 }
 function authRequestError(error,fallback){
   const message=error&&typeof error.message==='string'?error.message:'';
@@ -1565,21 +1572,28 @@ async function authAction(){
   if(!email||!password){$('authState').textContent='Enter your email and password.';return;}
   $('authState').textContent='Connecting…';
   try{
-    const loginEmail=email.includes('@')?email.toLowerCase():usernameAuthEmail(email);
-    if(!loginEmail){$('authState').textContent='Use a username with 1–24 letters, numbers, underscores, or hyphens.';return;}
-    const {data,error}=await db.auth.signInWithPassword({email:loginEmail,password});
-    if(error){$('authState').textContent=error.message;return;}
-    if(data.user)await loadCloud(data.user);
+    const usernameEmail=await usernameAuthEmail(email),loginEmails=[];
+    if(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))loginEmails.push(email.toLowerCase());
+    if(usernameEmail&&!loginEmails.includes(usernameEmail))loginEmails.push(usernameEmail);
+    let authError=null;
+    for(const loginEmail of loginEmails){
+      const{data,error}=await db.auth.signInWithPassword({email:loginEmail,password});
+      if(!error){if(data.user)await loadCloud(data.user);return;}
+      authError=error;
+      if(!/invalid login credentials|user not found/i.test(error.message||''))break;
+    }
+    $('authState').textContent=authError?authError.message:'Enter a username or email and password.';
   }catch(error){console.error('Sign-in failed:',error);$('authState').textContent=authRequestError(error,'Sign-in failed. Try again.');}
 }
 async function authCreate(){
-  const username=$('authEmail').value.trim(),email=usernameAuthEmail(username),password=$('authPassword').value;
-  if(!email){$('authState').textContent='Choose a username with 1–24 letters, numbers, underscores, or hyphens.';return;}
+  const username=$('authEmail').value.trim(),password=$('authPassword').value;
+  if(!normalizeUsername(username)){$('authState').textContent='Enter a username.';return;}
   if(password.length<6){$('authState').textContent='Use a password of at least 6 characters.';return;}
   $('authState').textContent='Creating account…';
   try{
-    const{data,error}=await db.auth.signUp({email,password,options:{data:{username:username.toLowerCase()}}});
-    if(error){$('authState').textContent=error.message;return;}
+    const email=await usernameAuthEmail(username);
+    const{data,error}=await db.auth.signUp({email,password,options:{data:{username:username.trim()}}});
+    if(error){$('authState').textContent=/already registered|already exists/i.test(error.message)?'That username is already taken. Try another.':error.message;return;}
     if(data.user&&data.session)await loadCloud(data.user);
     else $('authState').textContent='Account created, but no sign-in session was returned. Ask the game admin to disable email confirmations in Supabase Auth settings.';
   }catch(error){console.error('Sign-up failed:',error);$('authState').textContent=authRequestError(error,'Sign-up failed. Try again.');}
@@ -1643,7 +1657,7 @@ const authSignIn=$('authIn'),authNote=authSignIn.nextElementSibling,authActions=
 accountInput.type='text';accountInput.autocomplete='username';accountInput.placeholder='Username (or existing account email)';
 authActions.style.cssText='display:flex;gap:6px';
 authSignIn.style.margin='0';authSignUp.type='button';authSignUp.className='sbtn';authSignUp.style.margin='0';authSignUp.textContent='SIGN UP';authSignUp.addEventListener('click',authCreate);
-authSignIn.before(authActions);authActions.append(authSignIn,authSignUp);authNote.textContent='New players can sign up with a 1–24 character username and password (6+ characters). Existing email accounts can still sign in.';
+authSignIn.before(authActions);authActions.append(authSignIn,authSignUp);authNote.textContent='Choose any unique username (letters, symbols, spaces, emoji — anything). Capitalization is ignored. Existing email accounts can still sign in.';
 closeButton(cp);closeButton(chp);
 closeButton($('shop'),()=>{if(shopV)closeShop();else hideH();});
  $('authIn').addEventListener('click',authAction);
